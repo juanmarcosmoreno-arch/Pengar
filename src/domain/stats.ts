@@ -336,3 +336,36 @@ export function expenseChange(data: Data, ix: Index, month: string, includeSavin
   const change = (cur - prev) / prev;
   return month === current && change <= 0 ? null : change;
 }
+
+/** Una categoría o un rubro elegido para seguir en el tiempo */
+export type Tracked = { type: 'category' | 'rubro'; id: string };
+
+/**
+ * Cuánto hubo cada mes en una categoría o un rubro (gastos o ingresos, según su tipo), con el promedio, el mes más
+ * alto y el más bajo, y el último mes contra el promedio de los anteriores
+ */
+export function trackSeries(data: Data, ix: Index, f: { from: string; to: string }, t: Tracked) {
+  const values = new Map(monthRange(f.from, f.to).map((m) => [m, 0]));
+  for (const m of data.movements) {
+    const month = monthOf(m.date);
+    if (!values.has(month)) continue;
+    const hit = t.type === 'rubro' ? m.rubroId === t.id : ix.categoryOf(m)?.id === t.id;
+    if (hit) values.set(month, values.get(month)! + m.amount);
+  }
+  const rows = [...values.entries()].map(([month, value]) => ({ month, value: Math.round(value * 100) / 100 }));
+  const withData = rows.filter((r) => r.value > 0);
+  const average = withData.length ? withData.reduce((s, r) => s + r.value, 0) / withData.length : 0;
+  const high = withData.reduce<(typeof rows)[number] | null>((a, r) => (!a || r.value > a.value ? r : a), null);
+  const low = withData.reduce<(typeof rows)[number] | null>((a, r) => (!a || r.value < a.value ? r : a), null);
+  const last = rows.at(-1);
+  const before = rows.slice(0, -1).filter((r) => r.value > 0);
+  const prevAvg = before.length ? before.reduce((s, r) => s + r.value, 0) / before.length : 0;
+  return {
+    rows,
+    total: rows.reduce((s, r) => s + r.value, 0),
+    average,
+    high,
+    low,
+    change: last && prevAvg > 0 ? last.value / prevAvg - 1 : null,
+  };
+}

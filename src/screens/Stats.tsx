@@ -14,7 +14,7 @@ import { addMonths, currentMonth, monthLabel, monthOf } from '../domain/dates';
 import { percentLedger } from '../domain/ledger';
 import { formatPct } from '../domain/money';
 import {
-  dataSpan, foldOthers, groupTotals, kpis, monthly, monthSummary, percentCards, stack, type Filter, type GroupBy,
+  dataSpan, foldOthers, groupTotals, kpis, monthly, monthSummary, percentCards, stack, trackSeries, type Filter, type GroupBy, type Tracked,
 } from '../domain/stats';
 import { plural } from '../domain/text';
 import { useMoney } from '../lib/useMoney';
@@ -64,6 +64,50 @@ function Card({ title, sub, children }: { title: string; sub?: string; children:
       {sub && <p className="text-[15px] text-muted">{sub}</p>}
       <div className="mt-3">{children}</div>
     </section>
+  );
+}
+
+/** Una categoría o un rubro solo, mes a mes: cómo viene, el promedio, el mes más alto y el más bajo */
+function TrackCard({ from, to }: { from: string; to: string }) {
+  const { data, ix } = useStore();
+  const { money } = useMoney();
+  const cats = [...data.categories].sort((a, b) => (a.kind === b.kind ? a.order - b.order : a.kind === 'gasto' ? -1 : 1));
+  const firstSpend = useMemo(() => groupTotals(data, ix, { from, to, includeSavings: true }, 'category')[0]?.categoryId ?? cats[0]?.id, [data, ix, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [pick, setPick] = useState<string>('');
+  const value = pick || (firstSpend ? `c:${firstSpend}` : '');
+  if (!value) return null;
+  const t: Tracked = { type: value.startsWith('r:') ? 'rubro' : 'category', id: value.slice(2) };
+  const cat = t.type === 'category' ? ix.category.get(t.id) : ix.category.get(ix.rubro.get(t.id)?.categoryId ?? '');
+  const name = t.type === 'category' ? cat?.name : ix.rubro.get(t.id)?.name;
+  const s = trackSeries(data, ix, { from, to }, t);
+  const color = cat?.color ?? '#176B60';
+  return (
+    <Card title="Una categoría o rubro en el tiempo" sub="Elegí cuál y mirá cómo cambia mes a mes.">
+      <select className="field" aria-label="Categoría o rubro" value={value} onChange={(e) => setPick(e.target.value)}>
+        {cats.map((c) => (
+          <optgroup key={c.id} label={`${c.name}${c.kind === 'ingreso' ? ' (ingreso)' : ''}`}>
+            <option value={`c:${c.id}`}>{c.name} (toda la categoría)</option>
+            {data.rubros.filter((r) => r.categoryId === c.id && !r.archived).map((r) => <option key={r.id} value={`r:${r.id}`}>{r.name}</option>)}
+          </optgroup>
+        ))}
+      </select>
+      <div className="mt-3">
+        <TimeChart series={[{ key: 'v', name: name ?? '', color }]} rows={s.rows.map((r) => ({ month: r.month, values: { v: r.value } }))} height={200} emptyText="No hay movimientos de esto en este período." />
+      </div>
+      {s.total > 0 && (
+        <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-[15px]">
+          <span className="text-muted">Promedio por mes</span><span className="text-right tabular">{money(s.average)}</span>
+          {s.high && <><span className="text-muted">Mes más alto</span><span className="text-right tabular">{monthLabel(s.high.month, { short: true })} · {money(s.high.value)}</span></>}
+          {s.low && <><span className="text-muted">Mes más bajo</span><span className="text-right tabular">{monthLabel(s.low.month, { short: true })} · {money(s.low.value)}</span></>}
+          <span className="text-muted">Total del período</span><span className="text-right tabular">{money(s.total)}</span>
+          {s.change != null && (
+            <span className={`col-span-2 mt-1 ${s.change > 0.1 ? 'text-danger' : s.change < -0.1 ? 'text-ok' : 'text-muted'}`}>
+              {monthLabel(to, { year: false })}: {formatPct(Math.abs(s.change))} {s.change >= 0 ? 'más' : 'menos'} que el promedio de los meses anteriores
+            </span>
+          )}
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -125,6 +169,8 @@ function Trends() {
         <TimeChart stacked series={st.series} rows={st.rows} height={240} emptyText="Todavía no hay gastos en este período." />
         <Legend series={st.series} />
       </Card>
+
+      <TrackCard from={from} to={to} />
 
       <Card title={`Distribución por ${label}`}>
         <div className="flex justify-center">
